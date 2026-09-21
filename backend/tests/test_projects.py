@@ -24,6 +24,9 @@ async def test_create_project_seeds_creator_as_owner(client: AsyncClient):
     )
     assert members.status_code == 200
     assert members.json()[0]["role"] == "owner"
+    # Members carry the user's name/email so the UI never has to show raw ids.
+    assert members.json()[0]["user"]["email"] == "owner@example.com"
+    assert members.json()[0]["user"]["full_name"] == "Owner"
 
 
 async def test_workspace_outsider_cannot_create_project(client: AsyncClient):
@@ -80,6 +83,7 @@ async def test_project_member_cannot_invite_but_admin_can(client: AsyncClient):
         headers=auth_headers(owner_token),
     )
     assert add_resp.status_code == 201
+    assert add_resp.json()["user"]["email"] == "member@example.com"
 
     forbidden = await client.post(
         f"/api/projects/{project_id}/members",
@@ -94,3 +98,25 @@ async def test_project_member_cannot_invite_but_admin_can(client: AsyncClient):
         headers=auth_headers(owner_token),
     )
     assert allowed.status_code == 201
+
+
+async def test_get_project_requires_membership(client: AsyncClient):
+    token, _ = await register_and_login(client, "owner@example.com", "Owner")
+    outsider_token, _ = await register_and_login(client, "outsider@example.com", "Outsider")
+    _, workspace_id = await create_org_and_workspace(client, token, "Acme")
+    project = (
+        await client.post(
+            f"/api/workspaces/{workspace_id}/projects",
+            json={"name": "Website Revamp"},
+            headers=auth_headers(token),
+        )
+    ).json()
+
+    ok = await client.get(f"/api/projects/{project['id']}", headers=auth_headers(token))
+    assert ok.status_code == 200
+    assert ok.json()["name"] == "Website Revamp"
+
+    forbidden = await client.get(
+        f"/api/projects/{project['id']}", headers=auth_headers(outsider_token)
+    )
+    assert forbidden.status_code == 403
